@@ -24,3 +24,14 @@ AI-Powered Business Operations Platform.
 
 - Shrinidhi R - Full Stack Developer
 - Chandrasekhar Channdu - AI Developer
+
+
+Server Folder Roles.
+ Folder - Responsibility 
+
+ config - Database and application configuration 
+ controllers - Handles incoming request logic 
+ middleware - Authentication and authorization 
+ models - MongoDB schemas 
+ routes - API endpoint definitions 
+ services - Business logic and external integrations 
