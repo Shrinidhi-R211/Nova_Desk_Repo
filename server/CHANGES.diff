@@ -1,0 +1,168 @@
+diff -ru -x node_modules -x 'package*.json' nd_orig/controllers/authController.js nd/controllers/authController.js
+--- nd_orig/controllers/authController.js	2026-12-21 19:29:04.587243683 +0000
++++ nd/controllers/authController.js	2026-12-21 19:29:29.774299249 +0000
+@@ -1,7 +1,13 @@
+ const crypto = require("crypto");
+ const jwt = require("jsonwebtoken");
++const bcrypt = require("bcryptjs");
+ const User = require("../models/User");
+ 
++// A real bcrypt hash of a random value. Comparing against it when the email
++// does not exist makes "unknown email" take as long as "wrong password",
++// so response time cannot reveal which emails have accounts.
++const DUMMY_PASSWORD_HASH = "$2b$12$CwTycUXWue0Thq9StjUM0uJ8.q0eY8BiqNm6YpCGpu5DhxJxL5U4G";
++
+ const hashToken = (token) => crypto.createHash("sha256").update(token).digest("hex");
+ 
+ const activateAccount = async (req, res) => {
+@@ -62,7 +68,7 @@
+ 
+         const passwordMatches = user
+             ? await user.comparePassword(password)
+-            : false;
++            : await bcrypt.compare(password, DUMMY_PASSWORD_HASH).then(() => false);
+ 
+         console.log("Password matches:", passwordMatches);
+ 
+@@ -86,6 +92,7 @@
+             },
+             process.env.JWT_SECRET,
+             {
++                algorithm: "HS256",
+                 expiresIn: process.env.JWT_EXPIRES_IN || "15m",
+                 issuer: "nova-desk"
+             }
+diff -ru -x node_modules -x 'package*.json' nd_orig/controllers/userController.js nd/controllers/userController.js
+--- nd_orig/controllers/userController.js	2026-12-21 19:29:04.587258022 +0000
++++ nd/controllers/userController.js	2026-12-21 19:29:29.774395609 +0000
+@@ -48,8 +48,9 @@
+             }
+         };
+ 
+-        // For local development only. Production must deliver this token via email, never return it.
+-        if (process.env.NODE_ENV !== "production") {
++        // Development only, and only when explicitly switched on in .env.
++        // Production must deliver this token by email and never return it.
++        if (process.env.RETURN_DEV_TOKENS === "true" && process.env.NODE_ENV !== "production") {
+             response.developmentOnly = { activationToken: rawToken };
+         }
+         return res.status(201).json(response);
+diff -ru -x node_modules -x 'package*.json' nd_orig/middleware/authenticate.js nd/middleware/authenticate.js
+--- nd_orig/middleware/authenticate.js	2026-12-21 19:29:04.587301291 +0000
++++ nd/middleware/authenticate.js	2026-12-21 19:29:29.774348155 +0000
+@@ -11,7 +11,8 @@
+         }
+ 
+         const payload = jwt.verify(token, process.env.JWT_SECRET, {
+-            issuer: "nova-desk"
++            issuer: "nova-desk",
++            algorithms: ["HS256"]
+         });
+ 
+         const user = await User.findById(payload.sub);
+diff -ru -x node_modules -x 'package*.json' nd_orig/models/User.js nd/models/User.js
+--- nd_orig/models/User.js	2026-12-21 19:29:04.587190336 +0000
++++ nd/models/User.js	2026-12-21 19:29:29.774443505 +0000
+@@ -126,6 +126,18 @@
+     return bcrypt.compare(candidatePassword, this.user_passwordHash);
+ };
+ 
++// Passwords are only hashed by the save middleware above. Query updates such as
++// updateOne or findOneAndUpdate skip it, so they would store plain text.
++// Block them: always change a password with `user.user_passwordHash = x; await user.save()`.
++const blockPasswordQueryUpdate = function () {
++    const update = this.getUpdate() || {};
++    const touchesPassword = (obj) => obj && Object.prototype.hasOwnProperty.call(obj, "user_passwordHash");
++    if (touchesPassword(update) || touchesPassword(update.$set) || touchesPassword(update.$setOnInsert)) {
++        throw new Error("Change passwords with user.save(), not with a query update.");
++    }
++};
++userSchema.pre(["updateOne", "updateMany", "findOneAndUpdate", "replaceOne", "findOneAndReplace"], blockPasswordQueryUpdate);
++
+ // `unique: true` on user_email creates the MongoDB unique index.
+ 
+ module.exports = mongoose.model("User", userSchema);
+diff -ru -x node_modules -x 'package*.json' nd_orig/routes/authRoutes.js nd/routes/authRoutes.js
+--- nd_orig/routes/authRoutes.js	2026-12-21 19:29:04.587276733 +0000
++++ nd/routes/authRoutes.js	2026-12-21 19:29:43.705589168 +0000
+@@ -1,10 +1,21 @@
+ const express = require("express");
++const { rateLimit } = require("express-rate-limit");
+ const { activateAccount, login, logout } = require("../controllers/authController");
+ const authenticate = require("../middleware/authenticate");
+ 
+ const router = express.Router();
+-router.post("/activate", activateAccount);
+-router.post("/login", login);
++
++// Slow down password guessing: 10 attempts per IP every 15 minutes.
++const credentialLimiter = rateLimit({
++    windowMs: 15 * 60 * 1000,
++    limit: 10,
++    standardHeaders: "draft-7",
++    legacyHeaders: false,
++    message: { message: "Too many attempts. Please try again in 15 minutes." }
++});
++
++router.post("/activate", credentialLimiter, activateAccount);
++router.post("/login", credentialLimiter, login);
+ router.post("/logout", authenticate, logout);
+ 
+ module.exports = router;
+diff -ru -x node_modules -x 'package*.json' nd_orig/server.js nd/server.js
+--- nd_orig/server.js	2026-12-21 19:29:04.587346779 +0000
++++ nd/server.js	2026-12-21 19:29:29.737537653 +0000
+@@ -1,5 +1,6 @@
+ const express = require("express");
+ const cors = require("cors");
++const helmet = require("helmet");
+ require("dotenv").config();
+ 
+ const connectDB = require("./config/db");
+@@ -13,7 +14,14 @@
+     throw new Error("JWT_SECRET must be set to a random value of at least 32 characters.");
+ }
+ 
+-app.use(cors());
++// Only the NovaDesk frontend may call this API from a browser.
++// CLIENT_ORIGIN can hold several origins separated by commas.
++const allowedOrigins = (process.env.CLIENT_ORIGIN || "http://localhost:5173")
++    .split(",")
++    .map((origin) => origin.trim());
++
++app.use(helmet());
++app.use(cors({ origin: allowedOrigins }));
+ app.use(express.json({ limit: "10kb" }));
+ 
+ app.get("/", (req, res) => {
+@@ -24,6 +32,13 @@
+ app.use("/api/users", userRoutes);
+ 
+ app.use((err, req, res, next) => {
++    // Malformed or oversized JSON is the client's mistake, not a server error.
++    if (err.type === "entity.parse.failed") {
++        return res.status(400).json({ message: "Request body must be valid JSON." });
++    }
++    if (err.type === "entity.too.large") {
++        return res.status(413).json({ message: "Request body is too large." });
++    }
+     console.error(err);
+     res.status(500).json({ message: "An unexpected server error occurred." });
+ });
+@@ -33,7 +48,12 @@
+     app.listen(PORT, () => console.log(`NovaDesk server running on port ${PORT}`));
+ };
+ 
+-startServer().catch((error) => {
+-    console.error("Server startup failed:", error.message);
+-    process.exit(1);
+-});
++// Start only when run directly (node server.js), so tests can import the app.
++if (require.main === module) {
++    startServer().catch((error) => {
++        console.error("Server startup failed:", error.message);
++        process.exit(1);
++    });
++}
++
++module.exports = app;
