@@ -73,4 +73,8 @@ taskSchema.virtual("task_id").get(function () {
     return this._id ? this._id.toString() : undefined;
 });
 
+// Speeds up "tasks assigned to me" and the Employee customer lookup.
+taskSchema.index({ task_assignedTo: 1, task_status: 1 });
+taskSchema.index({ task_customer: 1 });
+
 module.exports = mongoose.model("Task", taskSchema);
