@@ -6,6 +6,9 @@ require("dotenv").config();
 const connectDB = require("./config/db");
 const authRoutes = require("./routes/authRoutes");
 const userRoutes = require("./routes/userRoutes");
+const customerRoutes = require("./routes/customerRoutes");
+const taskRoutes = require("./routes/taskRoutes");
+const reportingRoutes = require("./routes/reportingRoutes");
 
 const app = express();
 const PORT = process.env.PORT || 5000;
@@ -30,6 +33,9 @@ app.get("/", (req, res) => {
 
 app.use("/api/auth", authRoutes);
 app.use("/api/users", userRoutes);
+app.use("/api/customers", customerRoutes);
+app.use("/api/tasks", taskRoutes);
+app.use("/api/reporting-relationships", reportingRoutes);
 
 app.use((err, req, res, next) => {
     // Malformed or oversized JSON is the client's mistake, not a server error.
