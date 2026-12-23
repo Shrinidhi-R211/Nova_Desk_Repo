@@ -1,6 +1,7 @@
 const mongoose = require("mongoose");
 const ReportingRelationship = require("../models/ReportingRelationship");
-const { checkNewRelationship, wouldCreateCircle } = require("../services/reportingService");
+const User = require("../models/User");
+const { checkNewRelationship, wouldCreateCircle, getReports } = require("../services/reportingService");
 
 // Fields an Admin may send. Status, createdBy and updatedBy are set by the server.
 const CREATE_FIELDS = [
@@ -156,6 +157,56 @@ const listRelationships = async (req, res) => {
     }
 };
 
+// GET /api/reporting-relationships/reports?scope=all&page=1&limit=20
+// scope: all (default), direct or indirect.
+// Managers always get their own team. Admins choose whose team with managerId=<id>.
+const listReports = async (req, res) => {
+    try {
+        const { managerId, scope = "all" } = req.query;
+        if (!["all", "direct", "indirect"].includes(scope)) {
+            return res.status(400).json({ message: "scope must be all, direct or indirect." });
+        }
+
+        let teamOwnerId = req.user._id;
+        if (req.user.user_systemRole === "Admin") {
+            if (!mongoose.isObjectIdOrHexString(managerId)) {
+                return res.status(400).json({ message: "Admins must send a valid managerId." });
+            }
+            teamOwnerId = managerId;
+        } else if (managerId && managerId !== req.user._id.toString()) {
+            return res.status(403).json({ message: "Managers can only view their own team." });
+        }
+
+        const reports = (await getReports(teamOwnerId)).filter(({ level }) => {
+            if (scope === "direct") return level === 1;
+            if (scope === "indirect") return level > 1;
+            return true;
+        });
+        const levelById = new Map(reports.map(({ userId, level }) => [userId.toString(), level]));
+        const filter = { _id: { $in: reports.map(({ userId }) => userId) } };
+
+        const page = Math.max(parseInt(req.query.page, 10) || 1, 1);
+        const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 20, 1), 50);
+
+        const [users, total] = await Promise.all([
+            User.find(filter)
+                .select(PERSON_FIELDS)
+                .sort({ user_firstName: 1, user_lastName: 1, _id: 1 })
+                .skip((page - 1) * limit)
+                .limit(limit),
+            User.countDocuments(filter)
+        ]);
+
+        return res.status(200).json({
+            // reporting_level: 1 = direct report, 2 or more = indirect.
+            reports: users.map((user) => ({ ...user.toJSON(), reporting_level: levelById.get(user.id) })),
+            pagination: { page, limit, total, totalPages: Math.ceil(total / limit) }
+        });
+    } catch (error) {
+        return sendError(res, error, "Unable to load reports.");
+    }
+};
+
 // Loads a link the current user may see, or sends the error response.
 const loadVisibleRelationship = async (req, res) => {
     const { id } = req.params;
@@ -240,6 +291,7 @@ const deactivateRelationship = async (req, res) => {
 module.exports = {
     createRelationship,
     listRelationships,
+    listReports,
     getRelationship,
     updateRelationship,
     deactivateRelationship
