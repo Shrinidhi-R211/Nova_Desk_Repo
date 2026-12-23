@@ -27,6 +27,13 @@ app.use(helmet());
 app.use(cors({ origin: allowedOrigins }));
 app.use(express.json({ limit: "10kb" }));
 
+// Express 5 leaves req.body undefined when a request has no JSON body. Reading a
+// field from it would crash the controller (500), so give every request an object.
+app.use((req, res, next) => {
+    if (req.body === undefined) req.body = {};
+    next();
+});
+
 app.get("/", (req, res) => {
     res.send("NovaDesk Backend is running!");
 });
