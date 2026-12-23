@@ -54,12 +54,12 @@ const checkDuplicates = async (employee, manager, relationshipType) => {
     return null;
 };
 
-// Rule 3: no circles. Start at the new manager and walk UP through everyone they
-// report to, at any level. If we meet the employee, this link would close a circle.
-const wouldCreateCircle = async (employeeId, managerId) => {
+// Does this person report to this manager, at any level? Start at the person and
+// walk UP through everyone they report to, following active links only.
+const reportsTo = async (personId, managerId) => {
     const [result] = await User.aggregate([
         // aggregate() does not convert text to ObjectId the way find() does.
-        { $match: { _id: new mongoose.Types.ObjectId(managerId) } },
+        { $match: { _id: new mongoose.Types.ObjectId(personId) } },
         {
             $graphLookup: {
                 from: ReportingRelationship.collection.name,
@@ -73,7 +73,38 @@ const wouldCreateCircle = async (employeeId, managerId) => {
         { $project: { linksAbove: 1 } }
     ]);
     if (!result) return false;
-    return result.linksAbove.some((link) => link.reporting_managerId.equals(employeeId));
+    return result.linksAbove.some((link) => link.reporting_managerId.equals(managerId));
+};
+
+// Rule 3: no circles. If the new manager already reports to the employee,
+// this link would close a circle.
+const wouldCreateCircle = (employeeId, managerId) => reportsTo(managerId, employeeId);
+
+// Everyone below a manager. Same idea as reportsTo, but walking DOWN.
+// Returns [{ userId, level }], where level 1 = direct report, 2+ = indirect.
+const getReports = async (managerId) => {
+    const rows = await User.aggregate([
+        { $match: { _id: new mongoose.Types.ObjectId(managerId) } },
+        {
+            $graphLookup: {
+                from: ReportingRelationship.collection.name,
+                startWith: "$_id",
+                connectToField: "reporting_managerId", // find links where this person is the manager
+                connectFromField: "reporting_employeeId", // then repeat from that link's employee
+                restrictSearchWithMatch: { reporting_status: "Active" },
+                depthField: "depth", // 0 for the first step down
+                as: "linksBelow"
+            }
+        },
+        { $unwind: "$linksBelow" },
+        // Someone reachable by two paths has two links here. Grouping by person
+        // leaves one row each, and $min keeps the shortest path.
+        { $group: { _id: "$linksBelow.reporting_employeeId", depth: { $min: "$linksBelow.depth" } } }
+    ]);
+
+    return rows
+        .filter((row) => !row._id.equals(managerId)) // never list managers as their own report
+        .map((row) => ({ userId: row._id, level: Number(row.depth) + 1 }));
 };
 
 // Runs every rule, cheapest first. Returns { status, message } for the first
@@ -110,4 +141,4 @@ const checkNewRelationship = async ({ employeeId, managerId, relationshipType = 
     return null;
 };
 
-module.exports = { checkNewRelationship, wouldCreateCircle };
+module.exports = { checkNewRelationship, wouldCreateCircle, reportsTo, getReports };
