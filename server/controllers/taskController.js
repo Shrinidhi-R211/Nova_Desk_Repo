@@ -2,6 +2,7 @@ const mongoose = require("mongoose");
 const Task = require("../models/Task");
 const User = require("../models/User");
 const Customer = require("../models/Customer");
+const { getReports, reportsTo } = require("../services/reportingService");
 
 // Fields Admins and Managers may set. createdBy/updatedBy are set by the server.
 const EDITABLE_FIELDS = [
@@ -29,6 +30,28 @@ const validationErrors = (error) =>
 const escapeRegex = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 const isEmployee = (user) => user.user_systemRole === "Employee";
+const isManager = (user) => user.user_systemRole === "Manager";
+
+// Which tasks may this user see? Returned as a MongoDB filter.
+// Admin: all. Employee: assigned to them. Manager: tasks they created, plus
+// tasks assigned to them or to anyone in their team (direct or indirect).
+const visibleTasks = async (user) => {
+    if (isEmployee(user)) return { task_assignedTo: user._id };
+    if (isManager(user)) {
+        const reports = await getReports(user._id);
+        const team = [user._id, ...reports.map(({ userId }) => userId)];
+        return { $or: [{ task_createdBy: user._id }, { task_assignedTo: { $in: team } }] };
+    }
+    return {};
+};
+
+// Managers may only assign tasks to themselves or their team. null = unassign.
+const canAssignTo = async (user, assigneeId) => {
+    if (!isManager(user) || assigneeId === undefined || assigneeId === null) return true;
+    if (!mongoose.isObjectIdOrHexString(assigneeId)) return true; // checkReferences reports bad ids
+    return user._id.equals(assigneeId) || reportsTo(assigneeId, user._id);
+};
+const ASSIGN_ERROR = "You can only assign tasks to yourself or to people in your team.";
 
 const POPULATE = [
     { path: "task_assignedTo", select: "user_firstName user_lastName user_email" },
@@ -60,6 +83,9 @@ const createTask = async (req, res) => {
     try {
         const fields = pickFields(req.body, EDITABLE_FIELDS);
 
+        if (!(await canAssignTo(req.user, fields.task_assignedTo))) {
+            return res.status(403).json({ message: ASSIGN_ERROR });
+        }
         const referenceError = await checkReferences(fields);
         if (referenceError) return res.status(400).json({ message: referenceError });
 
@@ -112,6 +138,8 @@ const listTasks = async (req, res) => {
 
         // Employees only ever see tasks assigned to them, whatever filters they send.
         if (isEmployee(req.user)) filter.task_assignedTo = req.user._id;
+        // Managers: $and means their filters can only narrow what they may see.
+        if (isManager(req.user)) filter.$and = [await visibleTasks(req.user)];
 
         const page = Math.max(parseInt(req.query.page, 10) || 1, 1);
         const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 20, 1), 50);
@@ -141,9 +169,9 @@ const loadVisibleTask = async (req, res) => {
         res.status(400).json({ message: "Invalid task id." });
         return null;
     }
-    const task = await Task.findById(id);
-    // Same 404 for "missing" and "not yours", so Employees can't probe other tasks.
-    if (!task || (isEmployee(req.user) && !req.user._id.equals(task.task_assignedTo))) {
+    const task = await Task.findOne({ $and: [{ _id: id }, await visibleTasks(req.user)] });
+    // Same 404 for "missing" and "not yours", so nobody can probe other tasks.
+    if (!task) {
         res.status(404).json({ message: "Task not found." });
         return null;
     }
@@ -163,6 +191,7 @@ const getTask = async (req, res) => {
 
 // PATCH /api/tasks/:id — send only the fields that change.
 // Admin/Manager: any editable field, including assignment (task_assignedTo: null unassigns).
+// Managers can only assign within their team.
 // Employee: only task_status on their own task, and not "Cancelled".
 const updateTask = async (req, res) => {
     try {
@@ -181,6 +210,11 @@ const updateTask = async (req, res) => {
             changes = { task_status: req.body.task_status };
         } else {
             changes = pickFields(req.body, EDITABLE_FIELDS);
+            // Only a NEW assignee is checked, so sending the current one back is fine.
+            const sameAssignee = String(changes.task_assignedTo) === String(task.task_assignedTo);
+            if (!sameAssignee && !(await canAssignTo(req.user, changes.task_assignedTo))) {
+                return res.status(403).json({ message: ASSIGN_ERROR });
+            }
             const referenceError = await checkReferences(changes);
             if (referenceError) return res.status(400).json({ message: referenceError });
         }
