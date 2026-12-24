@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useSearchParams } from "react-router";
+import { Link, useSearchParams } from "react-router";
 import "../styles/ForgotPassword.css";
 import "../styles/SetPasswordForm.css";
 
@@ -137,7 +137,9 @@ export default function SetPasswordForm({ endpoint, title, subtitle, buttonText,
                         {visibleError && <p className="fp-alert fp-alert--error" role="alert">{visibleError}</p>}
                     </div>
 
-                    {!message && <p className="sp-help">{help}</p>}
+                    <p className="sp-help">
+                        {message ? <Link to="/login">Go to sign in</Link> : help}
+                    </p>
                 </div>
             </div>
         </div>

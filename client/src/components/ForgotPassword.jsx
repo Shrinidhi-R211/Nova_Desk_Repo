@@ -1,5 +1,7 @@
 import { useState } from "react";
+import { Link } from "react-router";
 import "../styles/ForgotPassword.css";
+import "../styles/SetPasswordForm.css";
 
 const API_URL = (
     import.meta.env.VITE_API_URL || "http://localhost:5000"
@@ -96,6 +98,8 @@ export default function ForgotPassword() {
                         {message && <p className="fp-alert fp-alert--success">{message}</p>}
                         {error && <p className="fp-alert fp-alert--error" role="alert">{error}</p>}
                     </div>
+
+                    <p className="sp-help"><Link to="/login">Back to sign in</Link></p>
                 </div>
             </div>
         </div>
