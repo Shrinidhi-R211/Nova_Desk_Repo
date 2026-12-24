@@ -78,4 +78,8 @@ const mayChangeDocument = async (user, document) => {
     }
 };
 
-module.exports = { visibleDocuments, mayChangeDocument };
+// Who may decide whether customers can see a document? Managers and Admins only.
+// An Employee can edit their own upload, but must ask one of them to share it.
+const mayShareWithCustomer = (user) => ["Admin", "Manager"].includes(user.user_systemRole);
+
+module.exports = { visibleDocuments, mayChangeDocument, mayShareWithCustomer };

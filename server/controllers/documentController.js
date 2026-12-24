@@ -6,7 +6,7 @@ const Customer = require("../models/Customer");
 const Task = require("../models/Task");
 const { identifyFile } = require("../services/fileTypes");
 const { saveFile, deleteFile, createFileLink } = require("../services/storageService");
-const { visibleDocuments, mayChangeDocument } = require("../services/documentAccess");
+const { visibleDocuments, mayChangeDocument, mayShareWithCustomer } = require("../services/documentAccess");
 
 // Fields that may change after upload. The file itself never changes: a new
 // version of a file is a new document.
@@ -30,6 +30,8 @@ const CUSTOMER_FIELDS = [
     "document_createdAt",
     "document_updatedAt"
 ];
+
+const SHARE_ERROR = "Only Managers and Admins can change whether a customer sees a document.";
 
 const FILE_LINK_SECONDS = 60;
 
@@ -95,6 +97,12 @@ const uploadDocument = async (req, res) => {
 
         // A form sends an empty text box as "", so treat that as "not provided".
         const { document_title, document_description, document_customer, document_visibleToCustomer } = req.body;
+
+        // A form sends text, so "false" (the normal starting value) is fine for everyone.
+        const wantsSharing = document_visibleToCustomer && document_visibleToCustomer !== "false";
+        if (wantsSharing && !mayShareWithCustomer(req.user)) {
+            return res.status(403).json({ message: SHARE_ERROR });
+        }
         if (document_customer) {
             const customerError = await checkCustomer(req.user, document_customer);
             if (customerError) return res.status(400).json({ message: customerError });
@@ -282,6 +290,14 @@ const updateDocument = async (req, res) => {
         // changes, unless this request asks for it, so a new one never sees a file by accident.
         if (customerChanges && changes.document_visibleToCustomer === undefined) {
             changes.document_visibleToCustomer = false;
+        }
+        // An Employee may send the switch back unchanged (a form sends every field), but
+        // not a different value. After a customer change, the only value allowed is false.
+        if (changes.document_visibleToCustomer !== undefined && !mayShareWithCustomer(req.user)) {
+            const allowedValue = customerChanges ? false : document.document_visibleToCustomer;
+            if (String(changes.document_visibleToCustomer) !== String(allowedValue)) {
+                return res.status(403).json({ message: SHARE_ERROR });
+            }
         }
 
         document.set(changes);
