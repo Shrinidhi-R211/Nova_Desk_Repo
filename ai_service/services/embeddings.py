@@ -12,7 +12,10 @@ load_dotenv()
 API_KEY = os.getenv("GEMINI_API_KEY")
 
 
-def generate_embedding(text: str) -> list[float]:
+def generate_embedding(
+    text: str,
+    task_type: str = "RETRIEVAL_DOCUMENT"
+) -> list[float]:
     """
     Convert text into a numerical embedding using Gemini.
     """
@@ -36,7 +39,7 @@ def generate_embedding(text: str) -> list[float]:
         model="gemini-embedding-001",
         contents=text,
         config=types.EmbedContentConfig(
-            task_type="RETRIEVAL_DOCUMENT",
+            task_type=task_type,
             output_dimensionality=768
         )
     )

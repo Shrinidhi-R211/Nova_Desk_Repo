@@ -16,3 +16,9 @@ __pycache__/
 
 # Logs
 *.log
+
+# ChromaDB persistent vector database
+ai_service/chroma_db/
+
+# Temporary uploaded documents
+ai_service/documents/uploads/
