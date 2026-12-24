@@ -66,8 +66,9 @@ const POPULATE = [
 const checkReferences = async ({ task_assignedTo, task_customer }) => {
     if (task_assignedTo !== undefined && task_assignedTo !== null) {
         if (!mongoose.isValidObjectId(task_assignedTo)) return "task_assignedTo is not a valid user id.";
-        const assignee = await User.findById(task_assignedTo).select("user_accountStatus");
+        const assignee = await User.findById(task_assignedTo).select("user_accountStatus user_systemRole");
         if (!assignee) return "The assigned user does not exist.";
+        if (assignee.user_systemRole === "Customer") return "Tasks cannot be assigned to a customer login.";
         if (assignee.user_accountStatus !== "Active") return "Tasks can only be assigned to active users.";
     }
     if (task_customer !== undefined && task_customer !== null) {

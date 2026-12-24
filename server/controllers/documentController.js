@@ -10,7 +10,26 @@ const { visibleDocuments, mayChangeDocument } = require("../services/documentAcc
 
 // Fields that may change after upload. The file itself never changes: a new
 // version of a file is a new document.
-const EDITABLE_FIELDS = ["document_title", "document_description", "document_customer", "document_status"];
+const EDITABLE_FIELDS = [
+    "document_title",
+    "document_description",
+    "document_customer",
+    "document_visibleToCustomer",
+    "document_status"
+];
+
+// The only fields a customer login receives. Staff names and internal statuses are
+// left out. A field added to the model later stays private until it is named here.
+const CUSTOMER_FIELDS = [
+    "document_id",
+    "document_title",
+    "document_description",
+    "document_originalFileName",
+    "document_mimeType",
+    "document_sizeBytes",
+    "document_createdAt",
+    "document_updatedAt"
+];
 
 const FILE_LINK_SECONDS = 60;
 
@@ -39,6 +58,13 @@ const toSafeDocument = (document) => {
     return safe;
 };
 
+// What this user receives for a document they may see.
+const forViewer = (user, document) => {
+    if (user.user_systemRole !== "Customer") return document;
+    const full = document.toJSON();
+    return Object.fromEntries(CUSTOMER_FIELDS.map((field) => [field, full[field]]));
+};
+
 // Returns an error message, or null when this user may link to this customer.
 const checkCustomer = async (user, customerId) => {
     if (!mongoose.isObjectIdOrHexString(customerId)) return "document_customer is not a valid customer id.";
@@ -58,7 +84,8 @@ const checkCustomer = async (user, customerId) => {
 };
 
 // POST /api/documents (multipart/form-data)
-// Fields: file (required), document_title, document_description, document_customer
+// Fields: file (required), document_title, document_description, document_customer,
+// document_visibleToCustomer (true or false, false when not sent)
 const uploadDocument = async (req, res) => {
     try {
         const { originalname, buffer, size } = req.file;
@@ -67,7 +94,7 @@ const uploadDocument = async (req, res) => {
         if (fileType.error) return res.status(400).json({ message: fileType.error });
 
         // A form sends an empty text box as "", so treat that as "not provided".
-        const { document_title, document_description, document_customer } = req.body;
+        const { document_title, document_description, document_customer, document_visibleToCustomer } = req.body;
         if (document_customer) {
             const customerError = await checkCustomer(req.user, document_customer);
             if (customerError) return res.status(400).json({ message: customerError });
@@ -80,6 +107,7 @@ const uploadDocument = async (req, res) => {
             document_mimeType: fileType.mimeType,
             document_sizeBytes: size,
             document_customer: document_customer || null,
+            document_visibleToCustomer: document_visibleToCustomer || false,
             document_uploadedBy: req.user._id
         });
         // Mongoose creates _id straight away, before saving. Using it as the stored
@@ -164,7 +192,7 @@ const listDocuments = async (req, res) => {
         ]);
 
         return res.status(200).json({
-            documents,
+            documents: documents.map((document) => forViewer(req.user, document)),
             pagination: { page, limit, total, totalPages: Math.ceil(total / limit) }
         });
     } catch (error) {
@@ -182,7 +210,7 @@ const getDocument = async (req, res) => {
         if (!document) return res.status(404).json({ message: "Document not found." });
 
         await document.populate(POPULATE);
-        return res.status(200).json({ document });
+        return res.status(200).json({ document: forViewer(req.user, document) });
     } catch (error) {
         console.error("Get document error:", error.message);
         return res.status(500).json({ message: "Unable to load document." });
@@ -244,9 +272,16 @@ const updateDocument = async (req, res) => {
         // so other fields stay editable after a customer is archived.
         if (changes.document_customer === "") changes.document_customer = null;
         const newCustomer = changes.document_customer;
-        if (newCustomer && String(newCustomer) !== String(document.document_customer)) {
+        const customerChanges =
+            newCustomer !== undefined && String(newCustomer) !== String(document.document_customer);
+        if (customerChanges && newCustomer) {
             const customerError = await checkCustomer(req.user, newCustomer);
             if (customerError) return res.status(400).json({ message: customerError });
+        }
+        // The switch was turned on for the previous customer. Turn it off when the customer
+        // changes, unless this request asks for it, so a new one never sees a file by accident.
+        if (customerChanges && changes.document_visibleToCustomer === undefined) {
+            changes.document_visibleToCustomer = false;
         }
 
         document.set(changes);

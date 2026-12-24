@@ -18,9 +18,10 @@ router.use(authenticate);
 router.post("/", authorize("Admin", "Manager", "Employee"), uploadFile, uploadDocument);
 
 // Which documents each person gets is decided in services/documentAccess.js.
-router.get("/", authorize("Admin", "Manager", "Employee"), listDocuments);
-router.get("/:id", authorize("Admin", "Manager", "Employee"), getDocument);
-router.get("/:id/download", authorize("Admin", "Manager", "Employee"), downloadDocument);
+// Customers can only read. Uploading and editing stay with staff.
+router.get("/", authorize("Admin", "Manager", "Employee", "Customer"), listDocuments);
+router.get("/:id", authorize("Admin", "Manager", "Employee", "Customer"), getDocument);
+router.get("/:id/download", authorize("Admin", "Manager", "Employee", "Customer"), downloadDocument);
 router.patch("/:id", authorize("Admin", "Manager", "Employee"), updateDocument);
 
 module.exports = router;

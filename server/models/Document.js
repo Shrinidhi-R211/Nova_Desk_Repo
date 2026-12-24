@@ -71,6 +71,17 @@ const documentSchema = new mongoose.Schema(
             ref: "Customer",
             default: null
         },
+        // Off by default: a customer login sees a document only after someone switches
+        // this on. On its own, linking a document to a customer shows them nothing.
+        document_visibleToCustomer: {
+            type: Boolean,
+            cast: "Visible to customer must be true or false",
+            default: false,
+            validate: {
+                validator: function (value) { return !value || Boolean(this.document_customer); },
+                message: "Link the document to a customer before making it visible to them"
+            }
+        },
         document_uploadedBy: {
             type: mongoose.Schema.Types.ObjectId,
             ref: "User",

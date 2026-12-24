@@ -1,6 +1,7 @@
 const crypto = require("crypto");
 const mongoose = require("mongoose");
 const User = require("../models/User");
+const Customer = require("../models/Customer");
 const sendEmail = require("../utils/sendEmail");
 const { getReports, reportsTo } = require("../services/reportingService");
 
@@ -41,26 +42,52 @@ const sendInvitationEmail = async (user, rawToken) => {
 const validationErrors = (error) =>
     Object.fromEntries(Object.entries(error.errors).map(([field, err]) => [field, err.message]));
 
+// Returns an error message, or null when a login may be created for this customer.
+const checkLoginCustomer = async (customerId) => {
+    if (!mongoose.isObjectIdOrHexString(customerId)) {
+        return "Send a valid customerId to choose the company this login belongs to.";
+    }
+    const customer = await Customer.findById(customerId).select("customer_status");
+    if (!customer) return "The linked customer does not exist.";
+    if (customer.customer_status === "Archived") return "Logins cannot be created for an archived customer.";
+    return null;
+};
+
+// POST /api/users/invitations
+// Staff:    { firstName, lastName, email, designation, department, systemRole }
+// Customer: { firstName, lastName, email, systemRole: "Customer", customerId }
 const createInvitation = async (req, res) => {
     try {
-        const { firstName, lastName, email, designation, department, systemRole } = req.body;
+        const { firstName, lastName, email, designation, department, systemRole, customerId } = req.body;
         const normalizedEmail = typeof email === "string" ? email.trim().toLowerCase() : "";
 
-        if (!firstName || !lastName || !normalizedEmail || !designation) {
-            return res.status(400).json({ message: "First name, last name, email and designation are required." });
+        const role = systemRole || "Employee";
+        if (!ROLES.includes(role)) {
+            return res.status(400).json({ message: "Invalid system role." });
+        }
+        const isCustomer = role === "Customer";
+
+        if (!firstName || !lastName || !normalizedEmail) {
+            return res.status(400).json({ message: "First name, last name and email are required." });
+        }
+        if (!isCustomer && !designation) {
+            return res.status(400).json({ message: "Designation is required for staff." });
         }
         if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
             return res.status(400).json({ message: "Enter a valid email address." });
         }
 
-        const role = systemRole || "Employee";
-        if (!["Admin", "Manager", "Employee"].includes(role)) {
-            return res.status(400).json({ message: "Invalid system role." });
-        }
         // Admins can invite any role. Managers can only invite Employees,
         // otherwise a Manager could create an Admin and give themselves full control.
         if (req.user.user_systemRole === "Manager" && role !== "Employee") {
             return res.status(403).json({ message: "Managers can only invite users with the Employee role." });
+        }
+        if (isCustomer) {
+            const customerError = await checkLoginCustomer(customerId);
+            if (customerError) return res.status(400).json({ message: customerError });
+        } else if (customerId) {
+            // Refuse instead of ignoring it, so nobody creates a staff account by mistake.
+            return res.status(400).json({ message: 'customerId can only be used with the "Customer" role.' });
         }
         const existing = await User.findOne({ user_email: normalizedEmail });
         if (existing) return res.status(409).json({ message: "A user with this email already exists." });
@@ -70,9 +97,10 @@ const createInvitation = async (req, res) => {
             user_firstName: firstName,
             user_lastName: lastName,
             user_email: normalizedEmail,
-            user_designation: designation,
+            user_designation: designation || undefined,
             user_department: department || null,
             user_systemRole: role,
+            user_customer: isCustomer ? customerId : null,
             user_accountStatus: "Invited",
             user_invitationTokenHash: tokenHash,
             user_invitationExpiresAt: expiresAt,
@@ -92,6 +120,7 @@ const createInvitation = async (req, res) => {
                 user_lastName: user.user_lastName,
                 user_email: user.user_email,
                 user_systemRole: user.user_systemRole,
+                user_customer: user.user_customer,
                 user_accountStatus: user.user_accountStatus
             }
         };
@@ -162,12 +191,14 @@ const SAFE_FIELDS = [
     "user_designation",
     "user_department",
     "user_systemRole",
+    "user_customer",
     "user_accountStatus",
     "user_createdAt",
     "user_updatedAt"
 ].join(" ");
 
-const ROLES = ["Admin", "Manager", "Employee"];
+const ROLES = ["Admin", "Manager", "Employee", "Customer"];
+const CUSTOMER_NAME = { path: "user_customer", select: "customer_companyName customer_status" };
 const ACCOUNT_STATUSES = ["Invited", "Active", "Deactivated", "Suspended"];
 
 // Makes user input safe inside a RegExp, so "." or "*" are treated as plain text.
@@ -225,7 +256,8 @@ const listUsers = async (req, res) => {
                 .select(SAFE_FIELDS)
                 .sort({ user_firstName: 1, user_lastName: 1, _id: 1 })
                 .skip((page - 1) * limit)
-                .limit(limit),
+                .limit(limit)
+                .populate(CUSTOMER_NAME),
             User.countDocuments(filter)
         ]);
 
@@ -248,7 +280,7 @@ const getUser = async (req, res) => {
         }
 
         const allowed = req.user.user_systemRole === "Admin" || (await reportsTo(id, req.user._id));
-        const user = allowed ? await User.findById(id).select(SAFE_FIELDS) : null;
+        const user = allowed ? await User.findById(id).select(SAFE_FIELDS).populate(CUSTOMER_NAME) : null;
 
         // Same 404 for "missing" and "not in your team", so Managers can't probe ids.
         if (!user) return res.status(404).json({ message: "User not found." });

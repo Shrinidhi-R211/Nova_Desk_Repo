@@ -45,7 +45,11 @@ const userSchema = new mongoose.Schema(
         },
         user_designation: {
             type: String,
-            required: [true, "Designation is required"],
+            // A designation is a job title inside our company, so customers don't need one.
+            required: [
+                function () { return this.user_systemRole !== "Customer"; },
+                "Designation is required"
+            ],
             trim: true,
             maxlength: 100
         },
@@ -57,9 +61,24 @@ const userSchema = new mongoose.Schema(
         },
         user_systemRole: {
             type: String,
-            enum: ["Admin", "Manager", "Employee"],
+            enum: ["Admin", "Manager", "Employee", "Customer"],
             default: "Employee",
             required: true
+        },
+        // The company this login belongs to. Customer logins must have one, because it
+        // decides which documents they see. Staff must not have one.
+        user_customer: {
+            type: mongoose.Schema.Types.ObjectId,
+            ref: "Customer",
+            default: null,
+            required: [
+                function () { return this.user_systemRole === "Customer"; },
+                "A customer login must be linked to a customer"
+            ],
+            validate: {
+                validator: function (value) { return !value || this.user_systemRole === "Customer"; },
+                message: "Only customer logins can be linked to a customer"
+            }
         },
         user_accountStatus: {
             type: String,

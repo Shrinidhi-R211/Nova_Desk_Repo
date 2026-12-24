@@ -1,4 +1,5 @@
 const Task = require("../models/Task");
+const Customer = require("../models/Customer");
 const { getReports } = require("./reportingService");
 
 // Every rule about who may see or change a document lives in this file, so the
@@ -21,6 +22,25 @@ const documentsOfPeople = async (userIds) => {
     };
 };
 
+const NOTHING = { _id: { $in: [] } };
+
+// A customer login sees a document only when ALL of these are true: it is linked to
+// their own company, its "visible to customer" switch is on, and it is not archived.
+const documentsForCustomer = async (user) => {
+    // Without this check, a login with no company would match documents with no customer.
+    if (!user.user_customer) return NOTHING;
+
+    // Archiving a customer also closes the documents to all of that company's logins.
+    const isOpen = await Customer.exists({ _id: user.user_customer, customer_status: { $ne: "Archived" } });
+    if (!isOpen) return NOTHING;
+
+    return {
+        document_customer: user.user_customer,
+        document_visibleToCustomer: true,
+        document_status: "Active"
+    };
+};
+
 // Which documents may this user see? Returned as a MongoDB filter.
 const visibleDocuments = async (user) => {
     switch (user.user_systemRole) {
@@ -32,15 +52,18 @@ const visibleDocuments = async (user) => {
             return documentsOfPeople(await getTeamIds(user));
         case "Employee":
             return documentsOfPeople([user._id]);
+        case "Customer":
+            return documentsForCustomer(user);
         // A role this file does not know sees nothing. This keeps a role added
         // later locked out until someone writes a rule for it.
         default:
-            return { _id: { $in: [] } };
+            return NOTHING;
     }
 };
 
 // May this user edit or archive a document they can already see? Seeing a customer's
 // document is not enough: it must be uploaded by them, or by their team for a Manager.
+// Customers never change documents, so they fall under "default" below.
 // This is async, so always call it with await.
 const mayChangeDocument = async (user, document) => {
     switch (user.user_systemRole) {
