@@ -9,6 +9,7 @@ const userRoutes = require("./routes/userRoutes");
 const customerRoutes = require("./routes/customerRoutes");
 const taskRoutes = require("./routes/taskRoutes");
 const reportingRoutes = require("./routes/reportingRoutes");
+const documentRoutes = require("./routes/documentRoutes");
 
 const app = express();
 const PORT = process.env.PORT || 5000;
@@ -43,6 +44,7 @@ app.use("/api/users", userRoutes);
 app.use("/api/customers", customerRoutes);
 app.use("/api/tasks", taskRoutes);
 app.use("/api/reporting-relationships", reportingRoutes);
+app.use("/api/documents", documentRoutes);
 
 app.use((err, req, res, next) => {
     // Malformed or oversized JSON is the client's mistake, not a server error.
