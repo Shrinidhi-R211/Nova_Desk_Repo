@@ -3,9 +3,9 @@ const mongoose = require("mongoose");
 // Not named "Document", because that is already a built-in name in browsers.
 const DocumentModel = require("../models/Document");
 const Customer = require("../models/Customer");
-const Task = require("../models/Task");
 const { identifyFile } = require("../services/fileTypes");
 const { saveFile, deleteFile, createFileLink } = require("../services/storageService");
+const { customerIdsOfEmployee } = require("../services/customerAccess");
 const { visibleDocuments, mayChangeDocument, mayShareWithCustomer } = require("../services/documentAccess");
 
 // Fields that may change after upload. The file itself never changes: a new
@@ -71,12 +71,12 @@ const forViewer = (user, document) => {
 const checkCustomer = async (user, customerId) => {
     if (!mongoose.isObjectIdOrHexString(customerId)) return "document_customer is not a valid customer id.";
 
-    // Same rule as the Customer API: Employees only know customers linked to a task
-    // assigned to them. Both cases share one message, so ids cannot be guessed.
+    // Same rule as the Customer API: Employees only know their own customers.
+    // Both cases share one message, so ids cannot be guessed.
     const notFound = "The linked customer does not exist.";
     if (user.user_systemRole === "Employee") {
-        const linked = await Task.exists({ task_assignedTo: user._id, task_customer: customerId });
-        if (!linked) return notFound;
+        const ownIds = await customerIdsOfEmployee(user._id);
+        if (!ownIds.some((ownId) => ownId.equals(customerId))) return notFound;
     }
 
     const customer = await Customer.findById(customerId).select("customer_status");

@@ -45,6 +45,12 @@ const customerSchema = new mongoose.Schema(
             default: null
         },
         // Relationships: these store a User's _id, not a copy of the user.
+        // The Managers and Employees who work with this customer. An Admin chooses them,
+        // and the customer's own logins see them as "Your team".
+        customer_team: {
+            type: [{ type: mongoose.Schema.Types.ObjectId, ref: "User" }],
+            default: []
+        },
         customer_createdBy: {
             type: mongoose.Schema.Types.ObjectId,
             ref: "User",

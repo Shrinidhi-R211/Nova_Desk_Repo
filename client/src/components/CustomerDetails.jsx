@@ -3,6 +3,7 @@ import { Link, useOutletContext, useParams } from "react-router";
 import { fetchAll, toQuery, useApi, useLoad } from "../utils/api";
 import { formatDate, formatDay, personName } from "../utils/format";
 import { CustomerForm } from "./Customers";
+import CustomerTeam from "./CustomerTeam";
 import InviteUser from "./InviteUser";
 import { Badge, ListState, Notice } from "./ui";
 
@@ -151,6 +152,7 @@ export default function CustomerDetails() {
 
             {customer && (
                 <div className="nd-panels">
+                    <CustomerTeam customer={customer} canEdit={role === "Admin"} onSaved={handleSaved} />
                     <CustomerTasks customerId={customer.customer_id} />
                     <CustomerDocuments customerId={customer.customer_id} />
                     {role === "Admin" && <CustomerLogins customer={customer} />}

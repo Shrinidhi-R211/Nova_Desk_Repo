@@ -1,6 +1,7 @@
 import { Link, useOutletContext } from "react-router";
 import { api, toQuery, useApi, useLoad } from "../utils/api";
 import { dayText, formatDate, formatDay, isOverdue, personName } from "../utils/format";
+import { YourTeam } from "./CustomerTeam";
 import { Badge, ListState } from "./ui";
 
 const OPEN_STATUSES = ["To Do", "In Progress"];
@@ -175,7 +176,7 @@ const INTRO = {
     Admin: "Everything in NovaDesk at a glance.",
     Manager: "Your own work and your team's.",
     Employee: "Your tasks, customers and documents.",
-    Customer: "Here you find the documents we have shared with you."
+    Customer: "The people who work with you, and the documents we have shared with you."
 };
 
 export default function Dashboard() {
@@ -198,6 +199,7 @@ export default function Dashboard() {
                     <NextTasks title={role === "Employee" ? "My next tasks" : "Next due tasks"} showAssignee={role !== "Employee"} />
                 )}
                 {role === "Manager" && <MyTeam />}
+                {role === "Customer" && <YourTeam />}
                 <NewestDocuments
                     title="Newest documents"
                     emptyText={role === "Customer" ? "Nothing has been shared with you yet." : "No documents yet."}

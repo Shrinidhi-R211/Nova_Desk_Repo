@@ -87,7 +87,7 @@ export default function Customers() {
     };
 
     const emptyText = isEmployee
-        ? "No customers found. You see a customer here when one of your tasks is linked to them."
+        ? "No customers found. You see a customer here when you are on their team, or when one of your tasks is linked to them."
         : "No customers found.";
 
     return (
