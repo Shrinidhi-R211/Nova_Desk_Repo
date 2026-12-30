@@ -1,5 +1,5 @@
-const Task = require("../models/Task");
 const Customer = require("../models/Customer");
+const { customerIdsOfPeople } = require("./customerAccess");
 const { getReports } = require("./reportingService");
 
 // Every rule about who may see or change a document lives in this file, so the
@@ -11,12 +11,11 @@ const getTeamIds = async (manager) => {
     return [manager._id, ...reports.map(({ userId }) => userId)];
 };
 
-// Documents uploaded by these people, or linked to a customer from their tasks.
+// Documents uploaded by these people, or linked to a customer they work with (on the
+// customer's team, or through a task). This is looked up on every request, so someone
+// who joins a team today also sees the documents uploaded before they joined.
 const documentsOfPeople = async (userIds) => {
-    const customerIds = await Task.distinct("task_customer", {
-        task_assignedTo: { $in: userIds },
-        task_customer: { $ne: null }
-    });
+    const customerIds = await customerIdsOfPeople(userIds);
     return {
         $or: [{ document_uploadedBy: { $in: userIds } }, { document_customer: { $in: customerIds } }]
     };
