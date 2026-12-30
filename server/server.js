@@ -25,7 +25,8 @@ const allowedOrigins = (process.env.CLIENT_ORIGIN || "http://localhost:5173")
     .map((origin) => origin.trim());
 
 app.use(helmet());
-app.use(cors({ origin: allowedOrigins }));
+// credentials: lets the browser send and store the login cookie.
+app.use(cors({ origin: allowedOrigins, credentials: true }));
 app.use(express.json({ limit: "10kb" }));
 
 // Express 5 leaves req.body undefined when a request has no JSON body. Reading a

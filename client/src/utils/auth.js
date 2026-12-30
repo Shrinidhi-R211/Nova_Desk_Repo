@@ -1,9 +1,13 @@
 // Everything about "who is logged in" lives in this file, so pages never
 // touch the browser's storage themselves.
 
-export const API_URL = (
-    import.meta.env.VITE_API_URL || "http://localhost:5000"
-).replace(/\/$/, "");
+// On your computer the API has its own address. On the live site this is empty, so
+// requests go to the site's own address and Vercel passes them on to the server
+// (see vercel.json). The browser then treats both as one website. If the live site
+// called the server directly, browsers could block the login cookie.
+export const API_URL = import.meta.env.DEV
+    ? (import.meta.env.VITE_API_URL || "http://localhost:5000").replace(/\/$/, "")
+    : "";
 
 const STORAGE_KEY = "novadesk_session";
 
@@ -33,3 +37,31 @@ export const readSession = () => {
 };
 
 export const clearSession = () => sessionStorage.removeItem(STORAGE_KEY);
+
+const requestRenewal = async () => {
+    const before = readSession();
+    // credentials: "include" sends the login cookie. This code cannot read that cookie.
+    const response = await fetch(`${API_URL}/api/auth/refresh`, {
+        method: "POST",
+        credentials: "include"
+    });
+    const data = await response.json().catch(() => ({}));
+
+    if (response.status === 401) return { renewed: false, message: data.message };
+    if (!response.ok) throw new Error(data.message || "Could not renew the login.");
+
+    saveSession(data);
+    // Someone else logged in from another tab. Start again, so that this tab
+    // doesn't keep showing the previous person's data.
+    if (before && before.user.user_id !== data.user.user_id) window.location.replace("/");
+    return { renewed: true };
+};
+
+// Gets a new token without asking for the password. Returns { renewed, message }.
+// Throws when the server can't be reached, because that does not mean "signed out".
+// Several requests can need this at the same moment: they all share one renewal.
+let renewal = null;
+export const renewSession = () => {
+    renewal ??= requestRenewal().finally(() => { renewal = null; });
+    return renewal;
+};

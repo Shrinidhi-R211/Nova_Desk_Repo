@@ -1,11 +1,8 @@
 import { useState } from "react";
 import { Link, useSearchParams } from "react-router";
+import { API_URL } from "../utils/auth";
 import "../styles/ForgotPassword.css";
 import "../styles/SetPasswordForm.css";
-
-const API_URL = (
-    import.meta.env.VITE_API_URL || "http://localhost:5000"
-).replace(/\/$/, "");
 
 // Same rules as the server, so mistakes show up before a request is sent.
 // The server still checks again, because browser checks can be bypassed.

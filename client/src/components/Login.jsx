@@ -4,6 +4,14 @@ import { API_URL, readSession, saveSession } from "../utils/auth";
 import "../styles/ForgotPassword.css";
 import "../styles/SetPasswordForm.css";
 
+// The server only accepts these values (SESSION_LENGTHS in sessionService.js).
+const STAY_OPTIONS = [
+    { value: "15m", label: "15 minutes" },
+    { value: "1d", label: "1 day" },
+    { value: "7d", label: "1 week" },
+    { value: "30d", label: "1 month (30 days)" }
+];
+
 export default function Login() {
     const navigate = useNavigate();
     const [session] = useState(readSession);
@@ -11,6 +19,7 @@ export default function Login() {
     const [email, setEmail] = useState("");
     const [password, setPassword] = useState("");
     const [showPassword, setShowPassword] = useState(false);
+    const [sessionLength, setSessionLength] = useState("1d");
     const [error, setError] = useState(
         session?.expired ? "Your login has expired. Please sign in again." : ""
     );
@@ -25,10 +34,12 @@ export default function Login() {
         try {
             const response = await fetch(`${API_URL}/api/auth/login`, {
                 method: "POST",
+                // Lets the browser store the login cookie.
+                credentials: "include",
                 headers: {
                     "Content-Type": "application/json"
                 },
-                body: JSON.stringify({ user_email: email, password })
+                body: JSON.stringify({ user_email: email, password, session_length: sessionLength })
             });
 
             const data = await response.json();
@@ -105,6 +116,14 @@ export default function Login() {
                         </div>
 
                         <div className="sp-options">
+                            <label>
+                                Stay signed in for{" "}
+                                <select style={{ colorScheme: "dark" }} value={sessionLength} onChange={(e) => setSessionLength(e.target.value)}>
+                                    {STAY_OPTIONS.map(({ value, label }) => (
+                                        <option key={value} value={value}>{label}</option>
+                                    ))}
+                                </select>
+                            </label>
                             <label className="sp-toggle">
                                 <input
                                     type="checkbox"

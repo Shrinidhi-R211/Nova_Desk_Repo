@@ -1,7 +1,6 @@
 const express = require("express");
 const { rateLimit } = require("express-rate-limit");
-const { activateAccount, login, logout, forgotPassword, resetPassword } = require("../controllers/authController");
-const authenticate = require("../middleware/authenticate");
+const { activateAccount, login, refresh, logout, forgotPassword, resetPassword } = require("../controllers/authController");
 
 const router = express.Router();
 
@@ -25,7 +24,8 @@ const passwordResetLimiter = rateLimit({
 
 router.post("/activate", credentialLimiter, activateAccount);
 router.post("/login", credentialLimiter, login);
-router.post("/logout", authenticate, logout);
+router.post("/refresh", refresh);
+router.post("/logout", logout);
 router.post("/forgot-password", passwordResetLimiter, forgotPassword);
 router.post("/reset-password", credentialLimiter, resetPassword);
 

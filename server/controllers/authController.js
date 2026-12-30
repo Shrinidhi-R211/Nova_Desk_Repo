@@ -1,8 +1,16 @@
 const crypto = require("crypto");
-const jwt = require("jsonwebtoken");
 const bcrypt = require("bcryptjs");
 const User = require("../models/User");
 const sendEmail = require("../utils/sendEmail");
+const {
+    DEFAULT_SESSION_LENGTH,
+    isSessionLength,
+    createSession,
+    findSession,
+    endSession,
+    endAllSessions,
+    createAccessToken
+} = require("../services/sessionService");
 
 // A real bcrypt hash of a random value. Comparing against it when the email
 // does not exist makes "unknown email" take as long as "wrong password",
@@ -10,6 +18,20 @@ const sendEmail = require("../utils/sendEmail");
 const DUMMY_PASSWORD_HASH = "$2b$12$CwTycUXWue0Thq9StjUM0uJ8.q0eY8BiqNm6YpCGpu5DhxJxL5U4G";
 
 const hashToken = (token) => crypto.createHash("sha256").update(token).digest("hex");
+
+// What the frontend receives after a login and after every renewal.
+const signedInResponse = (user, session) => ({
+    token: createAccessToken(user, session),
+    user: {
+        user_id: user._id.toString(),
+        user_firstName: user.user_firstName,
+        user_lastName: user.user_lastName,
+        user_email: user.user_email,
+        user_designation: user.user_designation,
+        user_department: user.user_department,
+        user_systemRole: user.user_systemRole
+    }
+});
 
 const activateAccount = async (req, res) => {
     try {
@@ -57,6 +79,14 @@ const login = async (req, res) => {
             });
         }
 
+        // How long to stay signed in: "15m", "1d", "7d" or "30d".
+        const sessionLength = req.body.session_length ?? DEFAULT_SESSION_LENGTH;
+        if (typeof sessionLength !== "string" || !isSessionLength(sessionLength)) {
+            return res.status(400).json({
+                message: "Choose 15 minutes, 1 day, 1 week or 1 month."
+            });
+        }
+
         const user = await User.findOne({
             user_email: email
         }).select("+user_passwordHash");
@@ -86,31 +116,13 @@ const login = async (req, res) => {
         user.user_lastLoginAt = new Date();
         await user.save();
 
-        const token = jwt.sign(
-            {
-                sub: user._id.toString(),
-                role: user.user_systemRole
-            },
-            process.env.JWT_SECRET,
-            {
-                algorithm: "HS256",
-                expiresIn: process.env.JWT_EXPIRES_IN || "15m",
-                issuer: "nova-desk"
-            }
-        );
+        // Someone may still be logged in on this browser. End that login first.
+        await endSession(req, res);
+        const session = await createSession(res, user, sessionLength);
 
         return res.status(200).json({
             message: "Signed in successfully.",
-            token,
-            user: {
-                user_id: user._id.toString(),
-                user_firstName: user.user_firstName,
-                user_lastName: user.user_lastName,
-                user_email: user.user_email,
-                user_designation: user.user_designation,
-                user_department: user.user_department,
-                user_systemRole: user.user_systemRole
-            }
+            ...signedInResponse(user, session)
         });
 
     } catch (error) {
@@ -123,15 +135,39 @@ const login = async (req, res) => {
 };
 
 
+// POST /api/auth/refresh
+// Trades the cookie for a new access token. The session's end date stays the same.
+const refresh = async (req, res) => {
+    try {
+        const session = await findSession(req);
+        if (!session) {
+            return res.status(401).json({ message: "Your login has ended. Please sign in again." });
+        }
+
+        const user = await User.findById(session.session_user);
+        if (!user || user.user_accountStatus !== "Active") {
+            await endAllSessions(session.session_user);
+            return res.status(401).json({ message: "This account cannot access the application." });
+        }
+
+        return res.status(200).json(signedInResponse(user, session));
+    } catch (error) {
+        console.error("Refresh error:", error.message);
+        return res.status(500).json({ message: "Unable to renew the login." });
+    }
+};
+
+// POST /api/auth/logout
+// Uses the cookie, so it also works when the access token has just expired.
 const logout = async (req, res) => {
     try {
-        await User.findByIdAndUpdate(req.user._id, { user_lastLogoutAt: new Date() });
-        return res.status(200).json({
-            message: "Logout recorded. Discard the access token on the client.",
-            note: "JWT access tokens remain valid until expiry. Server-side token revocation will be added with the authSessions collection."
-        });
+        const session = await endSession(req, res);
+        if (session) {
+            await User.findByIdAndUpdate(session.session_user, { user_lastLogoutAt: new Date() });
+        }
+        return res.status(200).json({ message: "Signed out." });
     } catch (error) {
-        return res.status(500).json({ message: "Unable to record logout." });
+        return res.status(500).json({ message: "Unable to sign out." });
     }
 };
 
@@ -203,6 +239,8 @@ const resetPassword = async (req, res) => {
         user.user_passwordResetTokenHash = null;
         user.user_passwordResetExpiresAt = null;
         await user.save();
+        // Whoever was logged in with the old password is signed out on every device.
+        await endAllSessions(user._id);
 
         return res.status(200).json({ message: "Password updated. You can now sign in with your new password." });
     } catch (error) {
@@ -210,4 +248,4 @@ const resetPassword = async (req, res) => {
     }
 };
 
-module.exports = { activateAccount, login, logout, forgotPassword, resetPassword };
+module.exports = { activateAccount, login, refresh, logout, forgotPassword, resetPassword };

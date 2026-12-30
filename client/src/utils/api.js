@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { API_URL, clearSession, readSession } from "./auth";
+import { API_URL, clearSession, readSession, renewSession } from "./auth";
 
 // Every page talks to the server through this file, so the login token and
 // the error messages are handled in one place.
@@ -14,8 +14,7 @@ const getErrorMessage = (data) => {
     return data.message || "Something went wrong. Please try again.";
 };
 
-// Examples: api("/tasks"), api("/tasks", { method: "POST", body: { task_title: "Call" } })
-export const api = async (path, { method = "GET", body } = {}) => {
+const sendRequest = (path, method, body) => {
     const headers = {};
     const session = readSession();
     if (session) headers.Authorization = `Bearer ${session.token}`;
@@ -24,13 +23,27 @@ export const api = async (path, { method = "GET", body } = {}) => {
     const isForm = body instanceof FormData;
     if (body && !isForm) headers["Content-Type"] = "application/json";
 
+    return fetch(`${API_URL}/api${path}`, {
+        method,
+        headers,
+        credentials: "include",
+        body: body && !isForm ? JSON.stringify(body) : body
+    });
+};
+
+// Examples: api("/tasks"), api("/tasks", { method: "POST", body: { task_title: "Call" } })
+export const api = async (path, { method = "GET", body } = {}) => {
     let response;
+    let signedOutMessage;
     try {
-        response = await fetch(`${API_URL}/api${path}`, {
-            method,
-            headers,
-            body: body && !isForm ? JSON.stringify(body) : body
-        });
+        response = await sendRequest(path, method, body);
+        // 401 = the token expired or was refused. Renew it and try once more. The
+        // server checks the token before doing anything, so nothing happens twice.
+        if (response.status === 401) {
+            const { renewed, message } = await renewSession();
+            if (renewed) response = await sendRequest(path, method, body);
+            else signedOutMessage = message;
+        }
     } catch {
         // fetch only fails like this when it cannot reach the server at all.
         throw new Error("Could not reach the server. Check that it is running and try again.");
@@ -39,10 +52,10 @@ export const api = async (path, { method = "GET", body } = {}) => {
     // If the answer is not JSON (a proxy's error page, for example), use {}.
     const data = await response.json().catch(() => ({}));
 
-    // 401 = the login expired, or the account was suspended while it was in use.
+    // Still 401: the login has really ended, or the account was suspended.
     if (response.status === 401) {
         clearSession();
-        window.dispatchEvent(new CustomEvent(SIGNED_OUT_EVENT, { detail: data.message }));
+        window.dispatchEvent(new CustomEvent(SIGNED_OUT_EVENT, { detail: signedOutMessage || data.message }));
     }
     if (!response.ok) throw new Error(getErrorMessage(data));
     return data;
